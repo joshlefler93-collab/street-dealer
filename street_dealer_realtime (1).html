@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Street Dealer: Detroit — Real-Time (Medium)</title>
+<style>
+:root{--bg:#08080a;--panel:#121214;--muted:#9aa;--accent:#c33;--card:#151515}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;font-family:system-ui,Segoe UI,Roboto,monospace;background:linear-gradient(180deg,#050506,#0b0b0c);color:#e8eef6}
+.container{max-width:1100px;margin:18px auto;display:grid;grid-template-columns:340px 1fr;gap:16px}
+.header{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:18px}
+.small{color:var(--muted);font-size:13px}
+.left{background:var(--card);padding:12px;border-radius:10px}
+.stats pre{margin:0;white-space:pre-wrap;font-family:monospace;font-size:13px}
+.choices{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+button.btn{background:transparent;border:1px solid rgba(255,255,255,0.04);padding:10px 12px;border-radius:8px;color:inherit;cursor:pointer;text-align:left}
+button.btn:hover{background:rgba(255,255,255,0.02)}
+.badge{background:rgba(255,255,255,0.03);padding:6px 8px;border-radius:6px;font-size:12px;margin-right:6px}
+.right{background:var(--panel);padding:14px;border-radius:10px;min-height:70vh;display:flex;flex-direction:column}
+.panelHeader{display:flex;justify-content:space-between;align-items:center}
+.panelContent{margin-top:10px}
+.log{flex:1;overflow:auto;border-top:1px solid rgba(255,255,255,0.03);padding-top:10px;margin-top:12px}
+.entry{padding:8px;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,0.01),transparent);margin-bottom:8px}
+.current{border-left:4px solid var(--accent);padding-left:10px}
+.table{width:100%;border-collapse:collapse;margin-top:8px}
+.table th,.table td{padding:6px 8px;border-bottom:1px dashed rgba(255,255,255,0.03);font-size:13px;text-align:left}
+.small-note{font-size:12px;color:var(--muted);margin-top:6px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.small-btn{padding:6px 8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:transparent;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <div>
+      <h1>Street Dealer: Detroit — Real-Time (Medium)</h1>
+      <div class="small">1 in-game hour = 1 minute real time · Autosave to localStorage</div>
+    </div>
+    <div class="small">Paste into a .html file and open in your browser</div>
+  </div>
+
+  <div class="left">
+    <div class="stats"><pre id="stats"></pre></div>
+
+    <div style="margin-top:12px">
+      <div style="display:flex;align-items:center">
+        <div class="badge">Day <span id="day">1</span></div>
+        <div class="badge">Hour <span id="hour">8</span></div>
+        <div class="badge">Time <span id="timeofday">Morning</span></div>
+      </div>
+      <div class="small-note">Real-time updates: plants grow and dry while the page is open.</div>
+    </div>
+
+    <div class="choices">
+      <button class="btn" onclick="openMenu('hustle')">💼 Hustle / Buyers</button>
+      <button class="btn" onclick="openMenu('grow')">🌱 Grow Room</button>
+      <button class="btn" onclick="openMenu('market')">📈 Market</button>
+      <button class="btn" onclick="openMenu('heist')">🎯 Heist / Robbery</button>
+      <button class="btn" onclick="openMenu('travel')">🚶 Travel</button>
+      <button class="btn" onclick="openMenu('shop')">🏪 Shop / Upgrades</button>
+      <button class="btn" onclick="openMenu('side')">🎭 Side Activities</button>
+      <button class="btn" onclick="openMenu('save')">💾 Save / Load</button>
+    </div>
+
+    <div class="controls">
+      <button class="small-btn" onclick="fastForwardMinutes(1)">Fast-forward 1m</button>
+      <button class="small-btn" onclick="fastForwardMinutes(5)">Fast-forward 5m</button>
+      <button class="small-btn" onclick="layLow()">Lay Low</button>
+      <button class="small-btn" onclick="openMenu('log')">Show Log</button>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="panelHeader">
+      <div class="small">Panel</div>
+      <div id="panelHint" class="small"></div>
+    </div>
+    <div class="panelContent" id="panelContent"></div>
+    <div class="log" id="log"></div>
+    <div class="small-note" style="margin-top:8px">Tip: Keep the page open for real-time events. Use Save to persist.</div>
+  </div>
+</div>
+
+<script>
+/* ========== Real-time scale ========== 
+   Medium mode:
+   - 1 game hour = 1 minute real time = 60,000 ms
+   We'll tick every 1 second to update UI and check timers.
+*/
+const MS_PER_INGAME_HOUR = 60_000; // 60,000 ms = 1 minute real time
+
+/* ========== Initial default state ========== */
+const defaultState = {
+  money: 140,
+  heat: 0,
+  rep: 1,
+  hp: 20,
+  stress: 5,
+  ammo: 6,
+  gunType: 'Pistol',
+  stash: 1,
+  vehicle: false,
+  vehicleType: null,
+  location: 'Detroit South Side',
+  inventory: { weed: 16, coke: 0, pills: 0, lean: 0, heroin: 0 },
+  day: 1,
+  hour: 8, // start at 8:00
+  timeOfDayProgressMs: 0, // ms into current in-game hour
+  plants: [], // plant objects (see createPlant)
+  market: { weed: {base:10,price:10}, coke:{base:50,price:50}, pills:{base:40,price:40}, lean:{base:30,price:30}, heroin:{base:70,price:70} },
+  neighborhoods: [
+    {name:'Detroit South Side', req:0, heatMod:0},
+    {name:'Detroit West Side', req:3, heatMod:1},
+    {name:'Detroit North Side', req:5, heatMod:2},
+    {name:'Downtown Detroit', req:8, heatMod:3}
+  ],
+  buyers: [
+    {name:'Marcus', type:'casual', bias:0},
+    {name:'Tina', type:'nervous', bias:-2},
+    {name:'Big Mike', type:'aggressive', bias:2},
+    {name:'Lil Jay', type:'bargainer', bias:-1},
+    {name:'Slow Eddie', type:'rich', bias:4}
+  ],
+  log: [],
+  upgrades: {stashSize:1,secLevel:0,vehicleLevel:0},
+  settings: {autosave:true, tickIntervalSec:1}
+};
+
+let state = loadState() || structuredClone(defaultState);
+let nextPlantId = (state.nextPlantId || 1);
+
+/* ========== Persistence ========== */
+function saveState(){
+  try{
+    state.nextPlantId = nextPlantId;
+    localStorage.setItem('sd_realtime_v1', JSON.stringify(state));
+    addLog('Game saved to localStorage.');
+  }catch(e){ addLog('Save error: '+e.message); }
+}
+function loadState(){
+  try{
+    const raw = localStorage.getItem('sd_realtime_v1');
+    return raw ? JSON.parse(raw) : null;
+  }catch(e){ return null; }
+}
+function clearSave(){
+  if(confirm('Clear saved game?')){ localStorage.removeItem('sd_realtime_v1'); location.reload() }
+}
+
+/* ========== Helpers ========== */
+function rand(min,max){ return Math.floor(Math.random()*(max-min+1))+min }
+function clamp(v,a,b){ return Math.max(a,Math.min(b,v)) }
+function timeofdayLabel(hour){
+  if(hour>=6 && hour<12) return 'Morning';
+  if(hour>=12 && hour<17) return 'Afternoon';
+  if(hour>=17 && hour<21) return 'Evening';
+  return 'Night';
+}
+function addLog(text, cls){
+  const ts = `Day ${state.day} · ${String(state.hour).padStart(2,'0')}:00 (${timeofdayLabel(state.hour)})`;
+  state.log.unshift({t:`[${ts}] ${text}`, cls, ts, when:Date.now()});
+  if(state.log.length>400) state.log.length=400;
+  renderLog();
+  if(state.settings.autosave) saveState();
+}
+function renderLog(){
+  const el = document.getElementById('log');
+  el.innerHTML = state.log.map(e=>`<div class="entry ${e.cls||''}">${e.t}</div>`).join('');
+}
+
+/* ========== Time management & ticks ==========
+   - We store fractional progress of the current in-game hour in ms.
+   - The main loop updates every second (or configurable).
+   - When timeOfDayProgressMs >= MS_PER_INGAME_HOUR, we advance one in-game hour.
+*/
+let lastRealTimestamp = Date.now();
+function mainLoop(){
+  const now = Date.now();
+  const dt = now - lastRealTimestamp;
+  lastRealTimestamp = now;
+
+  // increment in-hour ms
+  state.timeOfDayProgressMs += dt;
+
+  // tick hours if enough ms accumulated (may tick multiple hours if fast-forwarded)
+  while(state.timeOfDayProgressMs >= MS_PER_INGAME_HOUR){
+    state.timeOfDayProgressMs -= MS_PER_INGAME_HOUR;
+    advanceHour();
+  }
+
+  // update UI every loop
+  renderAll();
+}
+
+/* When an in-game hour passes: */
+function advanceHour(){
+  state.hour++;
+  if(state.hour > 23){ state.hour = 0; state.day++; dailyTick(); }
+  hourlyTick();
+}
+
+/* Hourly and daily behaviors */
+function hourlyTick(){
+  // update plants: decrease remaining growth hours (in in-game hours)
+  state.plants.forEach(p=>{
+    if(p.status === 'growing'){
+      p.remainingHours = Math.max(0, p.remainingHours - 1);
+      // degrade water/feed
+      p.water = Math.max(0, p.water - 1);
+      p.feed = Math.max(0, p.feed - 1);
+      if(p.remainingHours === 0){
+        p.status = 'ready';
+        addLog(`Plant #${p.id} finished growing and is ready to harvest.`, 'current');
+      }
+      // if water==0, health decreases
+      if(p.water === 0 && p.status === 'growing'){
+        p.health = Math.max(0, (p.health||5) - 1);
+        if(p.health === 0){ p.status = 'dead'; addLog(`Plant #${p.id} died from neglect.`); }
+      }
+    } else if(p.status === 'drying'){
+      p.dryRemaining = Math.max(0, p.dryRemaining - 1);
+      if(p.dryRemaining === 0){ p.status = 'dried'; addLog(`Plant #${p.id} finished drying and produced product.`); }
+    }
+  });
+
+  // market small drift each hour
+  for(let k in state.market){
+    const m = state.market[k];
+    m.price = Math.max(1, Math.round(m.price + rand(-1,2)));
+  }
+
+  // police chance based on heat
+  if(rand(1,100) <= clamp(state.heat * 2, 1, 30)){
+    policeEncounter();
+  }
+
+  // slow heat decay sometimes
+  if(state.hour % 6 === 0 && state.heat > 0){ state.heat = Math.max(0, state.heat - 1); }
+}
+
+function dailyTick(){
+  // daily market rebase / volatility
+  for(let k in state.market){
+    const base = state.market[k].base || 10;
+    state.market[k].price = Math.max(1, Math.round(base + rand(-6,6)));
+  }
+  // slight rep decay chance
+  if(state.rep > 0 && rand(1,100) <= 8) state.rep = Math.max(0, state.rep - 1);
+  addLog('A new day dawns; markets and events shift.');
+}
+
+/* ========== Plant handling (real-time aware) ========== */
+function createPlant(growthHours=24){
+  // growthHours in in-game hours (default 24 -> ~24 minutes)
+  return { id: nextPlantId++, status:'growing', remainingHours: growthHours, water: 4, feed: 2, health:5, dryRemaining:0, plantedAt:{day:state.day,hour:state.hour} };
+}
+/* ========== Rendering ========== */
+function renderAll(){
+  updateStats();
+  // ensure panel content exists (keep current panel displayed)
+  if(window.currentPanel) renderPanel(window.currentPanel);
+  renderLog();
+}
+function updateStats(){
+  const s = state;
+  const invText = Object.entries(s.inventory).map(([k,v])=>`${k[0].toUpperCase()+k.slice(1)}:${v}`).join(' · ');
+  const stats = `Money: $${s.money}
+Heat: ${s.heat}
+Rep: ${s.rep}
+HP: ${s.hp}
+Stress: ${s.stress}
+Gun: ${s.gunType} Ammo:${s.ammo}
+Stash: ${s.stash} (size ${s.upgrades.stashSize})
+Vehicle: ${s.vehicle?state.vehicleType:'None'}
+Location: ${s.location}
+Inventory: ${invText}
+Plants: ${s.plants.length}
+Day ${s.day} · ${String(s.hour).padStart(2,'0')}:00 (${timeofdayLabel(s.hour)})`;
+  document.getElementById('stats').innerText = stats;
+  document.getElementById('day').innerText = state.day;
+  document.getElementById('hour').innerText = state.hour;
+  document.getElementById('timeofday').innerText = timeofdayLabel(state.hour);
+}
+
+/* ========== Panels / Menus ========== */
+function openMenu(name){ window.currentPanel = name; renderPanel(name); }
+function renderPanel(name){
+  const root = document.getElementById('panelContent');
+  root.innerHTML = '';
+  switch(name){
+    case 'hustle': renderHustle(root); break;
+    case 'grow': renderGrow(root); break;
+    case 'market': renderMarket(root); break;
+    case 'heist': renderHeist(root); break;
+    case 'travel': renderTravel(root); break;
+    case 'shop': renderShop(root); break;
+    case 'side': renderSide(root); break;
+    case 'save': renderSave(root); break;
+    case 'log': root.innerHTML = '<div class="small-note">Event log is on the right; latest events first.</div>'; break;
+    default: root.innerHTML = '<div class="small-note">Choose an action from the left. The game runs in real time while this page is open.</div>';
+  }
+}
+
+/* ========== Market ========== */
+function renderMarket(root){
+  let html = `<div><strong>Market</strong><div class="small-note">Prices update hourly.</div></div>`;
+  html += `<table class="table"><thead><tr><th>Product</th><th>Price</th><th>Buy</th><th>Sell</th></tr></thead><tbody>`;
+  for(let k in state.market){
+    html += `<tr><td>${k}</td><td>$${state.market[k].price}</td>
+      <td><button class="small-btn" onclick="buyProduct('${k}')">Buy 1</button></td>
+      <td><button class="small-btn" onclick="sellProductOffer('${k}')">Sell 1</button></td></tr>`;
+  }
+  html += `</tbody></table>`;
+  root.innerHTML = html;
+}
+function buyProduct(k){
+  const price = state.market[k].price;
+  if(state.money < price){ addLog(`Can't afford ${k} ($${price}).`); return; }
+  state.money -= price; state.inventory[k] = (state.inventory[k]||0) + 1;
+  addLog(`Bought 1 ${k} for $${price}.`);
+  saveState();
+  renderAll();
+}
+function sellProductOffer(k){
+  if((state.inventory[k]||0) <= 0){ addLog(`No ${k} to sell.`); return; }
+  const base = state.market[k].price;
+  const repMod = Math.round((state.rep - 2) * 1.2);
+  const offer = Math.max(1, base + repMod + rand(-4,8));
+  const root = document.getElementById('panelContent');
+  root.innerHTML = `<div><strong>Offer to sell 1 ${k} — $${offer}</strong>
+    <div style="margin-top:8px">
+      <button class="btn" onclick="finalizeSell('${k}',${offer},'accept')">Accept</button>
+      <button class="btn" onclick="finalizeSell('${k}',${offer},'counter')">Counter (+30%)</button>
+      <button class="btn" onclick="renderMarket(document.getElementById('panelContent'))">Back</button>
+    </div></div>`;
+}
+function finalizeSell(k,offer,mode){
+  if((state.inventory[k]||0) <= 0){ addLog('No product to sell.'); renderMarket(document.getElementById('panelContent')); return; }
+  let final = offer;
+  let success = true;
+  if(mode === 'counter'){ final = Math.round(offer * 1.3); success = rand(1,100) <= clamp(60 + state.rep*4 - state.heat*3 + rand(-20,20), 10, 95); }
+  if(success){
+    state.inventory[k]--; state.money += final; state.rep = Math.min(99, state.rep + 1); state.heat = Math.min(99, state.heat + (k==='heroin'?3:1));
+    addLog(`Sold 1 ${k} for $${final}. Rep+1 Heat+${k==='heroin'?3:1}`);
+  } else {
+    state.heat = Math.min(99, state.heat + 3); addLog(`Sale failed. Heat+3`);
+    if(rand(1,100) <= 12 && state.inventory[k] > 0){ state.inventory[k]--; addLog(`In the scuffle you lost 1 ${k}.`); }
+  }
+  saveState();
+  renderAll();
+}
+
+/* ========== Hustle / Buyers (dialog choices) ========== */
+function renderHustle(root){
+  let html = `<div><strong>Hustle</strong><div class="small-note">Approach buyers and choose how to handle interactions.</div></div>`;
+  html += `<div style="margin-top:8px">`;
+  state.buyers.forEach(b=> html += `<button class="btn" onclick="approachBuyer('${b.name}')">${b.name} · ${b.type}</button>`);
+  html += `</div>`;
+  root.innerHTML = html;
+}
+function approachBuyer(name){
+  const buyer = state.buyers.find(b=>b.name===name);
+  const content = document.getElementById('panelContent');
+  content.innerHTML = `<div><strong>Talking to ${buyer.name} (${buyer.type})</strong>
+    <div class="small-note">Choose an approach:</div>
+    <div style="margin-top:8px">
+      <button class="btn" onclick="hustleAction('${buyer.name}','sell')">Offer product to sell</button>
+      <button class="btn" onclick="hustleAction('${buyer.name}','bargain')">Bargain</button>
+      <button class="btn" onclick="hustleAction('${buyer.name}','gift')">Give sample (rep)</button>
+      <button class="btn" onclick="hustleAction('${buyer.name}','risky')">Scam (risky)</button>
+    </div></div>`;
+}
+function hustleAction(buyerName,mode){
+  const buyer = state.buyers.find(b=>b.name===buyerName);
+  const invList = Object.keys(state.inventory).filter(k=>state.inventory[k]>0);
+  if(mode==='sell' && invList.length===0){ addLog('You have nothing to sell.'); return renderHustle(document.getElementById('panelContent')); }
+  const product = invList[0] || 'weed';
+  const base = state.market[product].price;
+  const repMod = Math.round(state.rep/2);
+  let chance;
+  switch(mode){
+    case 'sell': chance = clamp(55 + repMod - state.heat*2 + rand(-12,12),10,95); break;
+    case 'bargain': chance = clamp(45 + repMod - state.heat*3 + rand(-20,8),5,90); break;
+    case 'gift': chance = clamp(75 + repMod + rand(-8,8),30,99); break;
+    case 'risky': chance = clamp(30 + rand(-10,30) - state.heat,5,90); break;
+  }
+  const roll = rand(1,100);
+  if(roll <= chance){
+    if(mode === 'gift'){ state.rep = Math.min(99, state.rep + 2); state.stress = Math.max(0, state.stress - 2); addLog(`${buyer.name} liked the sample. Rep+2 Stress-2`); }
+    else if(mode === 'risky'){ const gain = Math.round(base * (1 + rand(0,3)/10)); state.money += gain; state.heat = Math.min(99, state.heat + 2); addLog(`Scam succeeded. Gained $${gain}. Heat+2`); }
+    else {
+      const price = mode==='bargain' ? Math.max(1, Math.round(base * (0.7 + rand(-5,10)/100))) : Math.round(base * (1 + rand(-5,15)/100));
+      state.inventory[product] = Math.max(0, state.inventory[product] - 1); state.money += price; state.rep = Math.min(99, state.rep + 1); state.heat = Math.min(99, state.heat + (product==='heroin'?3:1));
+      addLog(`${buyer.name} bought 1 ${product} for $${price}. Rep+1 Heat+${product==='heroin'?3:1}`);
+    }
+  } else {
+    state.heat = Math.min(99, state.heat + 2); addLog(`${buyer.name} rejected the offer. Heat+2`);
+    if(rand(1,100) <= 12){ const damage = rand(1,3); state.hp = Math.max(0, state.hp - damage); addLog(`It turned violent. You took ${damage} HP damage.`); }
+  }
+  saveState();
+  renderAll();
+}
+
+/* ========== Grow Room UI and actions (real-time) ========== */
+function renderGrow(root){
+  let html = `<div><strong>Grow Room</strong><div class="small-note">Plants grow over real time (in-game hours). Water/feed to keep them healthy.</div></div>`;
+  if(state.plants.length === 0) html += `<div class="small-note" style="margin-top:8px">No plants yet.</div>`;
+  state.plants.forEach(p=>{
+    html += `<div style="margin-top:8px;padding:8px;border-radius:8px;background:rgba(255,255,255,0.01)">
+      <div><strong>Plant #${p.id}</strong> · Status: ${p.status} · Health: ${p.health}</div>
+      <div class="small-note">Water:${p.water} Feed:${p.feed} · ${p.status==='growing' ? 'Remaining: '+p.remainingHours+'h' : (p.status==='drying' ? 'Drying left: '+p.dryRemaining+'h' : '')}</div>
+      <div style="margin-top:6px">
+        <button class="small-btn" onclick="waterPlant(${p.id})">Water</button>
+        <button class="small-btn" onclick="feedPlant(${p.id})">Feed</button>
+        <button class="small-btn" onclick="harvestPlant(${p.id})">Harvest</button>
+        <button class="small-btn" onclick="dryPlant(${p.id})">Hang to Dry</button>
+        <button class="small-btn" onclick="removePlant(${p.id})">Remove</button>
+      </div>
+    </div>`;
+  });
+  html += `<div style="margin-top:10px">
+    <button class="btn" onclick="plantSeedling()">Plant Seedling ($6, ~20 min to grow)</button>
+    <button class="btn" onclick="makeClone()">Make Clone ($12) - Stash+1</button>
+    <div class="small-note">Seedling default growth: 20 in-game hours (~20 minutes). Drying default: 12 in-game hours (~12 minutes).</div>
+  </div>`;
+  root.innerHTML = html;
+}
+function plantSeedling(){
+  if(state.money < 6){ addLog('Not enough money to plant.'); return; }
+  state.money -= 6;
+  // small seedlings: 20 in-game hours by default (~20 minutes)
+  state.plants.push(createPlant(20));
+  addLog('You planted a seedling. It will finish in ~20 minutes.');
+  saveState(); renderAll();
+}
+function makeClone(){
+  if(state.money < 12){ addLog('Not enough money.'); return; }
+  state.money -= 12;
+  state.stash++;
+  addLog('You made a clone. Stash increased.');
+  saveState(); renderAll();
+}
+function waterPlant(id){
+  const p = state.plants.find(x=>x.id===id);
+  if(!p) return addLog('Plant not found.');
+  p.water = Math.min(6, (p.water||0) + 3);
+  addLog(`You watered plant #${id}.`);
+  saveState(); renderAll();
+}
+function feedPlant(id){
+  const p = state.plants.find(x=>x.id===id);
+  if(!p) return addLog('Plant not found.');
+  p.feed = Math.min(6, (p.feed||0) + 2);
+  addLog(`You fed plant #${id}.`);
+  saveState(); renderAll();
+}
+function dryPlant(id){
+  const p = state.plants.find(x=>x.id===id);
+  if(!p) return addLog('Plant not found.');
+  if(p.status !== 'ready'){ addLog('Only ready plants can be dried.'); return; }
+  p.status = 'drying'; p.dryRemaining = 12; addLog(`You hung plant #${id} to dry (~12 hours).`);
+  saveState(); renderAll();
+}
+function harvestPlant(id){
+  const p = state.plants.find(x=>x.id===id);
+  if(!p) return addLog('Plant not found.');
+  if(p.status === 'ready' || p.status === 'dried'){
+    // yield depends on water/feed/health
+    const quality = Math.round(((p.water + p.feed + (p.health||3)) / 12) * 3);
+    let yieldQty = clamp(3 + quality + rand(-1,2), 1, 12);
+    if(p.status === 'dried') yieldQty += 2;
+    state.inventory.weed = (state.inventory.weed || 0) + yieldQty;
+    addLog(`Harvested plant #${id} and obtained ${yieldQty} weed.`);
+    state.plants = state.plants.filter(x=>x.id !== id);
+    saveState(); renderAll();
+  } else if(p.status === 'dead'){ addLog('Plant is dead. Remove it.'); }
+  else addLog('Plant is not ready yet.');
+}
+function removePlant(id){
+  if(!confirm('Remove this plant?')) return;
+  state.plants = state.plants.filter(x=>x.id !== id);
+  addLog('Plant removed.');
+  saveState(); renderAll();
+}
+
+/* ========== Travel ========== */
+function renderTravel(root){
+  let html = `<div><strong>Travel</strong><div class="small-note">Choose neighborhood. Travel consumes time (minutes).</div></div>`;
+  state.neighborhoods.forEach(n=>{
+    const locked = state.rep < n.req;
+    html += `<div style="margin-top:8px"><button class="btn" ${locked ? 'disabled':''} onclick="travelTo('${n.name}')">${n.name} ${locked ? '(needs rep '+n.req+')':''}</button></div>`;
+  });
+  root.innerHTML = html;
+}
+function travelTo(name){
+  const n = state.neighborhoods.find(x=>x.name===name);
+  if(!n) return;
+  if(state.rep < n.req) return addLog('Not enough rep to enter.');
+  state.location = name;
+  addLog(`You travel to ${name}.`); // travel doesn't fast-forward (real time runs naturally)
+  // chance of small encounter
+  if(rand(1,100) <= 20){ const e = rand(1,3); if(e===2){ state.heat = Math.min(99,state.heat + 1); addLog('Small scuffle; Heat+1'); } else if(e===3){ state.heat = Math.max(0,state.heat - 1); addLog('You laid low briefly; Heat-1'); } }
+  saveState(); renderAll();
+}
+
+/* ========== Heist / Robbery ========== */
+function renderHeist(root){
+  let html = `<div><strong>Heist / Robbery</strong><div class="small-note">High reward but high risk. Outcomes may trigger police events.</div></div>`;
+  html += `<div style="margin-top:8px">
+    <button class="btn" onclick="attemptHeist('quick')">Quick Robbery (low risk/reward)</button>
+    <button class="btn" onclick="attemptHeist('store')">Rob Shop (med risk)</button>
+    <button class="btn" onclick="attemptHeist('major')">Major Heist (high risk/reward)</button>
+  </div>`;
+  root.innerHTML = html;
+}
+function attemptHeist(type){
+  let baseChance=50, reward=100, heatInc=5;
+  if(type==='quick'){ baseChance=75; reward=rand(20,60); heatInc=2; }
+  else if(type==='store'){ baseChance=50; reward=rand(80,180); heatInc=6; }
+  else { baseChance=30; reward=rand(250,700); heatInc=12; }
+  const gear = state.gunType === 'Pistol' ? 5 : (state.gunType === 'SMG' ? 15 : 0);
+  const vehicleBonus = state.vehicle ? 6 : 0;
+  const chance = clamp(baseChance + gear + vehicleBonus - Math.round(state.heat/3) + rand(-15,15), 5, 95);
+  addLog(`Attempting ${type} (chance ${chance}%).`);
+  // Simulate time: we don't block real-time; instead add a short narrative and immediate resolution
+  if(rand(1,100) <= chance){
+    state.money += reward;
+    state.rep = Math.min(99, state.rep+1);
+    state.heat = Math.min(99, state.heat + heatInc);
+    addLog(`Success! Gained $${reward}. Rep+1 Heat+${heatInc}`);
+  } else {
+    state.heat = Math.min(99, state.heat + heatInc + 4);
+    const dmg = rand(1,6); state.hp = Math.max(0, state.hp - dmg);
+    addLog(`Failed. You took ${dmg} damage. Heat increased.`);
+    if(rand(1,100) <= clamp(state.heat, 5, 45)){ addLog('Police were alerted after the failed attempt.'); state.heat = Math.min(99, state.heat + 3); state.money = Math.max(0, state.money - Math.round(reward/3)); }
+  }
+  saveState(); renderAll();
+}
+
+/* ========== Shop / Upgrades ========== */
+function renderShop(root){
+  let html = `<div><strong>Shop / Upgrades</strong></div>`;
+  html += `<div style="margin-top:8px">
+    <button class="btn" onclick="buyUpgrade('stash')">Buy Bigger Stash ($160)</button>
+    <button class="btn" onclick="buyUpgrade('vehicle')">Buy Motorcycle ($520)</button>
+    <button class="btn" onclick="buyUpgrade('security')">Install Security ($220)</button>
+    <button class="btn" onclick="buyUpgrade('ammo')">Ammo Pack ($60)</button>
+  </div>`;
+  root.innerHTML = html;
+}
+function buyUpgrade(k){
+  if(k==='stash'){ if(state.money < 160) return addLog('Not enough money.'); state.money -= 160; state.upgrades.stashSize++; state.stash++; addLog('Bought bigger stash.'); }
+  if(k==='vehicle'){ if(state.money < 520) return addLog('Not enough money.'); state.money -= 520; state.vehicle = true; state.vehicleType = 'Motorcycle'; addLog('Bought Motorcycle.'); }
+  if(k==='security'){ if(state.money < 220) return addLog('Not enough money.'); state.money -= 220; state.upgrades.secLevel++; addLog('Installed extra security.'); }
+  if(k==='ammo'){ if(state.money < 60) return addLog('Not enough money.'); state.money -= 60; state.ammo += 12; addLog('Bought ammo.'); }
+  saveState(); renderAll();
+}
+
+/* ========== Side Activities ========== */
+function renderSide(root){
+  let html = `<div><strong>Side Activities</strong></div>`;
+  html += `<div style="margin-top:8px">
+    <button class="btn" onclick="hireHooker()">Hire Hooker (Stress relief)</button>
+    <button class="btn" onclick="useCigarette()">Smoke Cigarette</button>
+    <button class="btn" onclick="useFromInventory('weed')">Use Weed</button>
+    <button class="btn" onclick="rest()">Rest (recover HP)</button>
+  </div>`;
+  root.innerHTML = html;
+}
+function hireHooker(){
+  const choice = prompt('1) Quick ($30) 2) Impress ($20) 3) Party ($110) — enter 1/2/3');
+  if(!choice) return;
+  if(choice==='1'){ if(state.money<30){ addLog('Not enough money.'); return } state.money-=30; state.rep++; state.stress = Math.max(0,state.stress-3); addLog('Quick session. Rep+1 Stress-3'); }
+  else if(choice==='2'){ if(state.money<20){ addLog('Not enough money.'); return } state.money-=20; state.rep++; state.stress = Math.max(0,state.stress-2); addLog('You impressed them. Rep+1 Stress-2'); }
+  else { if(state.money<110){ addLog('Not enough money.'); return } state.money-=110; state.rep += 3; state.stress = 0; addLog('Party thrown. Big rep gain.'); }
+  saveState(); renderAll();
+}
+function useCigarette(){ state.stress = Math.max(0,state.stress - 1); addLog('Smoked a cigarette. Stress-1'); saveState(); renderAll(); }
+function useFromInventory(k){ if((state.inventory[k]||0) <= 0){ addLog(`No ${k} available.`); return } state.inventory[k]--; state.stress = Math.max(0,state.stress-3); state.rep = Math.max(0,state.rep-1); addLog(`Used ${k}. Stress-3 Rep-1`); saveState(); renderAll(); }
+function rest(){ state.hp = Math.min(20, state.hp + rand(4,9)); state.stress = Math.max(0, state.stress - 3); addLog('You rested and recovered.'); saveState(); renderAll(); }
+
+/* ========== Police encounters ========== */
+function policeEncounter(){
+  // intensity depends on heat and security level
+  const sec = state.upgrades.secLevel || 0;
+  const chance = clamp(Math.round(state.heat/4) - sec, 1, 35);
+  const roll = rand(1,100);
+  if(roll > 88 && state.heat > 12){
+    const fine = Math.round(rand(60,280) + state.heat * 2);
+    state.money = Math.max(0, state.money - fine);
+    state.heat = Math.max(0, state.heat - rand(2,5));
+    addLog(`Police raid nearby! You paid $${fine} to avoid arrest. Heat decreased.`);
+  } else if(roll > 64 && state.heat > 6){
+    // minor search
+    const loss = clamp(Math.round(Math.random()*3),1,5);
+    if(state.inventory.weed >= loss){ state.inventory.weed = Math.max(0,state.inventory.weed - loss); addLog(`Police searched you and took ${loss} weed.`); }
+    state.heat = Math.max(0, state.heat - 1);
+  } else {
+    // no contact
+  }
+  saveState();
+}
+
+/* ========== Save/Load Panel ========== */
+function renderSave(root){
+  root.innerHTML = `<div>
+    <button class="btn" onclick="saveState()">Save Now</button>
+    <button class="btn" onclick="loadSaved()">Load Save</button>
+    <button class="btn" onclick="clearSave()">Clear Save</button>
+    <div class="small-note">Autosave is ${state.settings.autosave ? 'ON' : 'OFF'}.</div>
+  </div>`;
+}
+function loadSaved(){
+  const s = loadState();
+  if(!s) return addLog('No save found.');
+  if(!confirm('Load save and replace current game?')) return;
+  state = s; nextPlantId = state.nextPlantId || 1;
+  addLog('Loaded saved game.');
+  renderAll();
+}
+
+/* ========== Fast-forward helper (for testing offline) =========*/
+function fastForwardMinutes(mins){
+  if(mins <= 0) return;
+  for(let i=0;i<mins;i++){
+    advanceHour();
+  }
+  addLog(`Fast-forwarded ${mins} minute(s).`);
+  saveState();
+  renderAll();
+}
+
+/* ========== Lay Low ========== */
+function layLow(){
+  const red = rand(1,3);
+  state.heat = Math.max(0, state.heat - red);
+  state.stress = Math.max(0, state.stress - 1);
+  addLog(`You lay low. Heat-${red} Stress-1`);
+  saveState(); renderAll();
+}
+
+/* ========== Init & ticker =========*/
+addLog('Game started. Real-time Medium mode: 1 in-game hour = 1 minute real time.');
+
+let tickInterval = setInterval(mainLoop, state.settings.tickIntervalSec * 1000);
+lastRealTimestamp = Date.now();
+renderAll();
+
+/* ========== Expose to UI for buttons =========*/
+window.openMenu = openMenu;
+window.renderMarket = renderMarket;
+window.buyProduct = buyProduct;
+window.sellProductOffer = sellProductOffer;
+window.openMenu('home'); // default panel
+window.renderAll = renderAll;
+window.plantSeedling = plantSeedling;
+window.makeClone = makeClone;
+window.waterPlant = waterPlant;
+window.feedPlant = feedPlant;
+window.harvestPlant = harvestPlant;
+window.dryPlant = dryPlant;
+window.removePlant = removePlant;
+window.approachBuyer = approachBuyer;
+window.hustleAction = hustleAction;
+window.attemptHeist = attemptHeist;
+window.buyUpgrade = buyUpgrade;
+window.hireHooker = hireHooker;
+window.useCigarette = useCigarette;
+window.useFromInventory = useFromInventory;
+window.rest = rest;
+window.fastForwardMinutes = fastForwardMinutes;
+window.saveState = saveState;
+window.loadSaved = loadSaved;
+window.clearSave = clearSave;
+</script>
+</body>
+</html>
